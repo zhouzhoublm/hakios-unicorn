@@ -108,6 +108,29 @@ explicit `gic_redist_size`/`gic_redist_stride` above).
 
 ## What carries over from dada unchanged
 
+### Hardware the unicorn drivers will target
+
+Measured from the live device tree (`base/xnu-deps/../tools/dtb-dump.py` from the ios-unicorn tree,
+which reads the same trees) and from the phone over adb. These are the numbers a driver has to be
+written against, so they are recorded before the drivers exist.
+
+| part | fact | source |
+|---|---|---|
+| touch controller | `fts@0` under `spi@990000` (`qcom,spi-geni`, 50 MHz, `qcom,rt`), `compatible = "st,spi"` | `/soc/spi@990000/fts@0` |
+| touch interrupt | GPIO 21 (`fts,irq-gpio`, flags `0x2008`) | as above |
+| touch reset | GPIO 20 (`fts,reset-gpio`, flags `0x0`) | as above |
+| touch firmware | `st_fts_l2s.ftb`, and the super-resolution variant `st_fts_l2s_thp.ftb` in `/vendor/firmware` | as above; pulled to the working directory only |
+| touch coordinate space | 10x the panel: the fingerprint-on-display area is `lx 5860 ly 23460`, `2680x2660`, i.e. 14400x32000 | as above |
+| UFS | `qcom,ufshc` at `0x1d84000`, **2 lanes per direction**, interrupt 265, top clock `0x32a9f880` | `/soc/ufshc@1d84000` |
+| panel | physical **1440x3200**, density 560 (the phone currently has a 1080x2400 / 420 *override* set) | `wm size`, `wm density` |
+| panel supplies | four different power-rail sets in the tree (`L1`, `L2s`, `L3s`, `0b_m16t`), so the panel variant has to be identified, not assumed | `/soc/dsi_panel_pwr_supply*` |
+| audio | sound card `waipio-mtp-snd-card`: the Waipio (SM8450-family) ASoC generation, not AudioReach | `/proc/bus/input/devices` (its jacks) |
+| haptics | `awinic_haptic` | same |
+
+The touch facts match what the ios-unicorn port recorded, and the firmware names match the blobs
+`/vendor/firmware` carries -- which is the image `kernel/board-unicorn.sh` packs into
+`redwood_focaltech_fw.h` when `UNICORN_TOUCH_FW` points at it.
+
 - the whole `kernel/` patch set for xnu-12377.121.6 including the `HAS_STD_PAC` work
 - `xnuloader/` (PAC key generation, Apple device tree, watchdog, USB log)
 - the redwood_* generic driver layer (GICv3, PSCI SMP, UFSHC, GLINK/QRTR/SMP2P/QMI)
