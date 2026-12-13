@@ -1,9 +1,16 @@
 #!/bin/bash
-# Make the kernel tree: Apple's xnu-12377.121.6 with xnu-12377.121.6-dada.patch applied.
+# Make the kernel tree: Apple's xnu-12377.121.6, the dada port's patch, and this board's changes.
 #
-#   kernel/apply.sh DIR              DIR is created; build it the way base/xnu-build.sh does
-#   kernel/apply.sh --linux DIR      ... and make it buildable by upstream clang instead of
-#                                       Apple's (see "The -mno-implicit-sme flag" below)
+#   kernel/apply.sh DIR          DIR is created; build it the way base/xnu-build.sh does
+#   kernel/apply.sh --linux DIR  ... and adjust the four places that only Apple's toolchain and
+#                                    Apple's packaging accept, so upstream clang can build it:
+#                                      -mno-implicit-sme (no LLVM knows it)
+#                                      makesyscalls.sh's printf escapes (bash keeps them)
+#                                      the DriverKit files the iig stand-in cannot generate
+#                                      kextsymboltool writing to /dev/null (not mappable on Linux)
+#
+# Also applied, either way: kernel/board-unicorn.sh, which is what of the dada port belongs to this
+# phone (the stub translation units, and the touch firmware header).
 set -euo pipefail
 K=$(cd "$(dirname "$0")" && pwd)
 
@@ -13,6 +20,7 @@ if [ "${1:-}" = "--linux" ]; then
 	shift
 fi
 D=${1:?usage: apply.sh [--linux] DIR}
+[ -e "$D" ] && { echo "apply.sh: $D already exists; not touching it" >&2; exit 1; }
 
 git clone --depth 1 --branch xnu-12377.121.6 https://github.com/apple-oss-distributions/xnu.git "$D"
 git -C "$D" apply --whitespace=nowarn "$K/xnu-12377.121.6-dada.patch"
