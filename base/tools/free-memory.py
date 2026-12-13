@@ -18,7 +18,8 @@ import sys
 
 
 def parse_dtb(path):
-    data = open(path, 'rb').read()
+    with open(path, 'rb') as f:
+        data = f.read()
     if struct.unpack('>I', data[:4])[0] != 0xD00DFEED:
         sys.exit(f'{path}: not a device tree')
     _, total, off_struct, off_strings, _, _, _, _, size_strings, size_struct = struct.unpack('>10I', data[:40])

@@ -21,6 +21,18 @@ jobs:
           done < <(find . -name '*.py' -not -path './.git/*' -print0)
           exit $fail
 
+      # The tools that read an IPSW or a device tree have their own tests: the interval arithmetic
+      # in free-memory.py got two silent bugs (nothing reported, no error), so it is pinned by hand.
+      - name: tool tests
+        run: |
+          set -e
+          if [ -d base/tools/tests ]; then
+            cd base/tools/tests
+            python3 -m unittest discover -v
+          else
+            echo "no base/tools/tests"
+          fi
+
       - name: shell syntax
         run: |
           set -e
