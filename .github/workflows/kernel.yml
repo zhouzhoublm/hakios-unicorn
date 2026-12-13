@@ -1,79 +1,81 @@
-﻿name: kernel
+name: kernel
 
-# Builds the arm64e kernel with Apple's clang, on a macOS runner.
+# Builds the arm64e kernel on an Ubuntu runner, with upstream clang 22.
 #
-# Why macOS and not Linux: XNU's arm64e headers describe their pointer fields with Apple clang's
-# __ptrauth(...) type qualifier (mach/message.h, mach/port.h and the rest of the IPC ABI). Upstream
-# LLVM does not implement that qualifier at all -- 20, 21 and 22 all answer "expected parameter
-# declarator" -- so an arm64e kernel cannot be compiled with it, whatever the flags. Without the
-# qualifier the tree compiles, but as a plain arm64 kernel: no PAC instructions, and the iOS 26
-# arm64e user space cannot run on it. The checks in this workflow fail the build if the kernel that
-# comes out is not arm64e with PAC.
+# macOS is the reference toolchain but was not available on the account this port was prepared for:
+# `macos-14` jobs are cancelled the moment they are dispatched and `macos-13` ones stay queued. The
+# Ubuntu path is the one that actually runs, and it is not a compromise: clang 22 implements the
+# `__ptrauth` type qualifier XNU's arm64e headers are written with (clang 20 does not), and the
+# workflow fails unless the kernel that comes out is really arm64e. docs/KERNEL_BUILD.md has the
+# measurements.
 #
-# Manual only: it needs the Xcode SDK and takes the better part of an hour. The artifact is the
-# kernel plus its build log; nothing binary is committed.
+# Manual only: it takes the better part of an hour (clang, the theos toolchain, the SDK, the
+# dependencies, then the kernel). The artifact is the kernel plus its log; nothing binary is committed.
 on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: parallel make jobs (the runners have 3-4 cores)
-        default: "3"
+        description: parallel make jobs (the runners have 2-4 cores)
+        default: "2"
 
 jobs:
   kernel:
-    runs-on: macos-13
+    runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
 
-      - name: toolchain
+      - name: packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build flex bison \
+            libssl-dev libbsd-dev uuid-dev libelf-dev autoconf automake libtool \
+            python3 python3-pip perl ruby tcsh file zip unzip xz-utils wget gnupg \
+            clang lld llvm
+
+      - name: clang 22 (the tree needs the __ptrauth qualifier, which 20 does not have)
         run: |
           set -e
-          xcode-select -p
-          clang --version
-          # the build scripts look for these
-          sw_vers
-          echo "XNU_ARCH will be arm64e, MACHINE BCM2837 (the board configuration the port uses)"
+          wget -qO /tmp/llvm.key https://apt.llvm.org/llvm-snapshot.gpg.key
+          sudo gpg --dearmor < /tmp/llvm.key > /tmp/llvm.gpg || sudo cp /tmp/llvm.key /tmp/llvm.gpg
+          sudo mv /tmp/llvm.gpg /etc/apt/trusted.gpg.d/llvm.gpg
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y clang-22 lld-22 llvm-22
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-22 300
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-22 300
+          sudo update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-22 300
+          sudo update-alternatives --set clang /usr/bin/clang-22
+          sudo update-alternatives --set clang++ /usr/bin/clang++-22
+          clang --version | head -1
 
-      - name: the kernel tree (xnu-12377.121.6 + the dada patch)
+      - name: theos cctools and the iPhoneOS 16.5 SDK
         run: |
           set -e
-          ./kernel/apply.sh "$RUNNER_TEMP/xnu12377"
-          ls "$RUNNER_TEMP/xnu12377/makedefs/MakeInc.def"
-          # the BCM2837 board must be part of the patch, or the build stops at MakeInc.kernel
-          grep -q 'SUPPORTED_ARM64_MACHINE_CONFIGS = BCM2837' "$RUNNER_TEMP/xnu12377/makedefs/MakeInc.def"
-          echo "board configuration present"
+          THEOS=$HOME/theos
+          mkdir -p $THEOS/toolchain $THEOS/sdks
+          curl -L --fail --retry 5 -o /tmp/iOSToolchain.tar.xz \
+            https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz
+          tar -xJf /tmp/iOSToolchain.tar.xz -C $THEOS/toolchain
+          curl -L --fail --retry 5 -o /tmp/sdk.zip \
+            https://github.com/theos/sdks/archive/refs/heads/16.5.zip
+          unzip -q /tmp/sdk.zip -d /tmp/sdks
+          mv /tmp/sdks/sdks-16.5/iPhoneOS16.5.sdk $THEOS/sdks/
+          ls $THEOS/toolchain/linux/iphone/bin/ld $THEOS/sdks/iPhoneOS16.5.sdk/usr/include >/dev/null
 
-      - name: build dependencies (mig, iig, the static libraries)
-        run: |
-          set -e
-          cd base
-          export XNU_SRC="$RUNNER_TEMP/xnu12377"
-          export RC_DARWIN_KERNEL_VERSION=12377.121.6
-          export JOBS=${{ inputs.jobs }}
-          ./xnu-deps/setup.sh
-
+      # The whole chain lives in the repository, so the runner runs exactly what a developer runs:
+      # the kernel tree with the board's changes, stage 1, stage 2, the build, and the check that the
+      # result is arm64e.
       - name: build
         run: |
           set -e
-          cd base
-          export XNU_SRC="$RUNNER_TEMP/xnu12377"
-          ./xnu-build.sh -j${{ inputs.jobs }} -k 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -40
-
-      - name: the kernel is arm64e with PAC, not a plain arm64 build
-        run: |
-          set -e
-          K="$RUNNER_TEMP/xnu12377/BUILD/obj/mach.development.bcm2837"
-          ls -la "$K"
-          file "$K"
-          # arm64e user binaries/objects carry the CPU_SUBTYPE_ARM64E; a plain arm64 build does not
-          file "$K" | grep -qi 'arm64e' || { echo "::error::the kernel is not arm64e"; exit 1; }
-          echo "kernel is arm64e"
+          export THEOS=$HOME/theos
+          ./base/tools/build-kernel-linux.sh --jobs ${{ inputs.jobs }}
 
       - uses: actions/upload-artifact@v4
         with:
           name: kernel-arm64e
           path: |
-            ${{ runner.temp }}/xnu12377/BUILD/obj/mach.development.bcm2837
-            ${{ runner.temp }}/build.log
+            ~/xnu12377/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837
+            ~/xnu12377.build.log
           if-no-files-found: error
