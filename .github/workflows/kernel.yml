@@ -1,4 +1,4 @@
-name: kernel
+﻿name: kernel
 
 # Builds the arm64e kernel with Apple's clang, on a macOS runner.
 #
@@ -21,7 +21,7 @@ on:
 
 jobs:
   kernel:
-    runs-on: macos-14
+    runs-on: macos-13
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
