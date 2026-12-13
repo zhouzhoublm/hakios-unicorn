@@ -106,11 +106,10 @@ KREAL=$(readlink -f "$K")
 
 say "built $KREAL"
 ls -la "$K"
-file "$KREAL"
-case "$(file -b "$KREAL")" in
-*arm64e*) ;;
-*) die "the kernel is not arm64e; this is the trap docs/KERNEL_BUILD.md warns about" ;;
-esac
+# One definition of "the kernel this port expects", shared with CI and with anyone checking a
+# kernel someone else built: arm64e with PAC, the __pac_keys section, no undefined symbols, the
+# boot-path symbols, the redwood drivers.
+"$HERE/tools/verify-kernel.sh" "$K" || die "the kernel is not the one this port expects (see above)"
 
 if [ -n "$KERNEL_TARBALL" ]; then
 	tar -czf "$KERNEL_TARBALL" -C "$(dirname "$KREAL")" "$(basename "$KREAL")"
