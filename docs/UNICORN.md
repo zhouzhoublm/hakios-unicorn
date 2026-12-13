@@ -39,6 +39,29 @@ hardware limit. Our measurement is the authoritative one.
 
 ## Board facts (live device tree)
 
+### Free memory, computed not guessed
+
+`base/tools/free-memory.py <live fdt>` takes the RAM windows and subtracts every reserved-memory
+carve-out, then reports what is actually free and which intervals are big enough for a UEFI image
+and a payload. Measured on this phone (904888-byte tree, 38 carve-outs):
+
+| window | free interval | size | fits |
+|---|---|---|---|
+| `0x900000000` | whole window | 6144 MB | FD, payload |
+| `0x840000000` | whole window | 3072 MB | FD, payload |
+| `0x800000000` | whole window | 885 MB | FD, payload |
+| `0x80000000` | `0xa7400000`..`0xb8000000` | 268 MB | FD, payload |
+| `0x80000000` | `0xbab00000`..`0xe0000000` | 597 MB | FD, payload |
+
+The last two are the useful ones: inside the first (sub-4 GB) window, clear of Android's kernel at
+the bottom and clear of the framebuffer `0xb8000000`+`0x2b00000` in the middle, and ending at the
+QHEE carve-out `0xe0000000`. That is where `base/common/devices/unicorn.conf` puts `FD_BASE`
+(`0xb0000000`) and `PAYLOAD_BASE` (`0xc0000000`), as candidates to confirm against `unicornPkg`'s
+own memory map.
+
+Note that the framebuffer is **not** `no-map`, so a tool that only subtracts the no-map regions
+will happily place an image on top of the screen. It is subtracted here because it is reserved.
+
 From this phone's own firmware:
 
 ```sh
