@@ -59,3 +59,51 @@ PY
 echo "make-unicorn-pkg.sh: wrote $OUT"
 echo "  next: put the phone's device tree in unicornPkg/FdtBlob/ (the .dtb next to its .inf),"
 echo "        and build with -d unicorn once the memory map is confirmed."
+
+# 5. The build's own description of the board: Resources/Configs/unicorn.toml is what
+#    build_uefi.py reads for the boot shim and the FD, and what mkxnuimg.py reads for the Android
+#    boot image header. The numbers come from base/common/devices/unicorn.conf, which derives them
+#    from this phone's device tree (base/tools/free-memory.py), so there is one place to change.
+CONF=${UNICORN_CONF:-$(cd "$DST/../.." && pwd)/base/common/devices/unicorn.conf}
+if [ -f "$CONF" ]; then
+    # shellcheck disable=SC1090
+    . "$CONF"
+    cfg=$DST/Resources/Configs
+    if [ -d "$cfg" ]; then
+        cat > "$cfg/unicorn.toml" <<EOF
+#
+# Boot Shim Configs
+#
+[boot_shim]
+requires_kernel_header = true
+
+#
+# UEFI FD Configs
+#
+# From base/common/devices/unicorn.conf, which derives them from this phone's device tree
+# (base/tools/free-memory.py): inside the first RAM window, clear of Android's kernel below and of
+# the framebuffer (0xb8000000+0x2b00000) above.
+[uefi_fd]
+base = ${FD_BASE}
+size = ${FD_SIZE}
+
+#
+# Android Boot Image Kernel Configs
+#
+[boot_image_kernel]
+kernel_compression = "gzip"
+append_dtb         = true
+
+#
+# Android Boot Image Configs
+#
+[boot_image]
+header_version = ${HEADER_VERSION}
+EOF
+        echo "make-unicorn-pkg.sh: wrote $cfg/unicorn.toml (FD ${FD_BASE}+${FD_SIZE}, header v${HEADER_VERSION})"
+    else
+        echo "make-unicorn-pkg.sh: no Resources/Configs in $DST; skipped unicorn.toml"
+    fi
+else
+    echo "make-unicorn-pkg.sh: no $CONF; skipped unicorn.toml"
+fi
