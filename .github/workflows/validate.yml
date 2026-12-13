@@ -1,0 +1,73 @@
+name: validate
+
+# Cheap checks on every push: scripts parse, the device profiles are consistent, and nothing that
+# belongs to the phone (Apple's files, Qualcomm/Xiaomi firmware, device trees, images) is tracked.
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: python syntax
+        run: |
+          set -e
+          fail=0
+          while IFS= read -r -d '' f; do
+            python3 -m py_compile "$f" || { echo "::error file=$f::py_compile failed"; fail=1; }
+          done < <(find . -name '*.py' -not -path './.git/*' -print0)
+          exit $fail
+
+      - name: shell syntax
+        run: |
+          set -e
+          fail=0
+          while IFS= read -r -d '' f; do
+            bash -n "$f" || { echo "::error file=$f::bash -n failed"; fail=1; }
+          done < <(find . -name '*.sh' -not -path './.git/*' -print0)
+          exit $fail
+
+      - name: device profiles are sourceable and complete
+        run: |
+          set -e
+          for conf in base/common/devices/*.conf; do
+            [ "$conf" = "base/common/devices/_template.conf" ] && continue
+            # Every profile names the device and its SoC. A KIND=phone one also carries the boot
+            # chain (Mu-Silicium UEFI target, FD and payload addresses); a KIND=qemu one is started
+            # by the host and has none of that.
+            ( set -e; . "$conf"; \
+              [ -n "$NAME" ] && [ -n "$SOC" ] \
+              && { [ "${KIND:-}" != "phone" ] || \
+                   { [ -n "${UEFI_TARGET:-}" ] && [ -n "${FD_BASE:-}" ] && [ -n "${FD_SIZE:-}" ] \
+                     && [ -n "${PAYLOAD_BASE:-}" ] && [ -n "${FB_BASE:-}" ]; }; } ) \
+              || { echo "::error file=$conf::missing a required variable"; exit 1; }
+            echo "ok: $conf"
+          done
+
+      - name: the loader knows every device profile
+        run: |
+          set -e
+          for conf in base/common/devices/*.conf; do
+            base=$(basename "$conf" .conf)
+            [ "$base" = "_template" ] && continue
+            # the loader names its struct platform after the device with underscores
+            # (qemu-virt -> platform_qemu_virt)
+            sym="platform_$(echo "$base" | tr '-' '_')"
+            grep -q "$sym" base/xnuloader/loader.c \
+              || { echo "::error::no $sym in base/xnuloader/loader.c"; exit 1; }
+            echo "ok: $sym"
+          done
+
+      - name: nothing of the phone is tracked
+        run: |
+          set -e
+          # Firmware, Apple files and images: they stay off the repository (docs/PORTING.md).
+          bad=$(git ls-files | grep -Ei '\.(ipsw|apfs|dmg|dtb|im4p|mbn|elf|bin|img|elf64)$' || true)
+          [ -z "$bad" ] || { echo "::error::tracked binaries:"; echo "$bad"; exit 1; }
+          # A device tree is this phone's firmware too, in any extension.
+          bad=$(git ls-files | grep -Ei 'fdt' || true)
+          [ -z "$bad" ] || { echo "::error::tracked device tree files:"; echo "$bad"; exit 1; }
+          echo "ok"

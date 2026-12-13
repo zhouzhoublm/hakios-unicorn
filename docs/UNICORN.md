@@ -1,0 +1,137 @@
+# unicorn: the Xiaomi 12S Pro port
+
+Everything measured on the phone itself, and the plan that follows from it. `dada` is the
+reference port (Xiaomi 15, SM8750) this one is built on: same architecture, same boot chain,
+same `HAS_STD_PAC` arm64e kernel. What changes is the SoC configuration below.
+
+## The phone
+
+| | |
+|---|---|
+| Model | Xiaomi 12S Pro, `2206122SC`, codename `unicorn` |
+| SoC | Qualcomm SM8475, Snapdragon 8+ Gen 1, platform `taro` |
+| RAM | 12 GB (`MemTotal: 11427820 kB`) |
+| Cores | 4x Cortex-A510 (`0xd46`), 3x Cortex-A710 (`0xd47`), 1x Cortex-X2 (`0xd48`) |
+| Bootloader | unlocked (orange state), Magisk root available over adb |
+
+## PAC verdict: arm64e is possible
+
+The single fact that decides the whole approach. Read from `/proc/cpuinfo`, which the Linux
+kernel fills from `ID_AA64ISAR1_EL1` -- the hardware register itself, not a guess:
+
+```
+cpu0..cpu3  Cortex-A510  paca=True pacg=True lrcpc=True ilrcpc=True
+cpu4..cpu6  Cortex-A710  paca=True pacg=True lrcpc=True ilrcpc=True
+cpu7        Cortex-X2    paca=True pacg=True lrcpc=True ilrcpc=True
+```
+
+`paca` is FEAT_PAuth address authentication (APA/API), `pacg` is FEAT_PACGA generic
+authentication (GA). The arm64e exec gate in `base/docs/ARM64E.md` ("exec only accepts
+`CPU_SUBTYPE_ARM64E` when `ID_AA64ISAR1_EL1` reports address auth *and* generic auth") is
+satisfied on every core, so the `HAS_STD_PAC` kernel from the dada port runs natively and the
+iOS 26 arm64e userland can be executed.
+
+This contradicts `zhouzhoublm/ios-unicorn`'s `NOTES.md` ("these cores have neither RCpc nor
+pointer authentication"). That project's conclusion came from a compile failure, not from a
+PAC probe: its `shim/pac.c` gate was never run on a unicorn device. Both `lrcpc`/`ilrcpc` and
+`paca`/`pacg` are in fact present, so the iOS 16 port there is plain arm64 by choice, not by
+hardware limit. Our measurement is the authoritative one.
+
+## Board facts (live device tree)
+
+From this phone's own firmware:
+
+```sh
+adb shell "su -c 'cat /sys/firmware/fdt'" > unicorn-fdt.dtb     # 904888 bytes here
+tools/facts-from-dtb.py unicorn-fdt.dtb --reserved
+```
+
+Note the size: `904888` bytes off this phone against the `895141` bytes the ios-unicorn port
+recorded. The firmware differs, so **re-measure after an Android update** instead of copying
+these numbers blindly.
+
+Memory windows (the kernel's `mem_reg`):
+
+| base | size | note |
+|---|---|---|
+| `0x80000000` | `0x6a000000` | first 1.66 GB |
+| `0xf4600000` | `0x0ba00000` | |
+| `0x800000000` | `0x37500000` | above 4 GB |
+| `0x900000000` | `0x180000000` | 6 GB DDR window |
+| `0x840000000` | `0xc0000000` | |
+| `0x837b00000` | `0x01e00000` | |
+
+Peripherals and display:
+
+| what | address | source |
+|---|---|---|
+| GIC distributor | `0x17100000` + `0x10000` | `/soc/interrupt-controller@17100000` |
+| GIC redistributors | `0x17180000`, size `0x200000` | same node |
+| redistributor stride | `0x40000` | `0x200000 / 8 cores` |
+| UFS host controller | `0x1d84000` | `/soc/ufshc@1d84000` |
+| splash / framebuffer | `0xb8000000` + `0x2b00000` | `/reserved-memory/splash_region` |
+
+CPU topology: `cpu@0 .. cpu@700`, all with `reg = 0x000, 0x100, ... 0x700` -- a **single
+cluster in MPIDR Aff1**, unlike dada's two-cluster layout. `core_shift = 8` reaches all eight
+cores, so the loader's single-shift core model needs no extension.
+
+`small_cores = 0x0f`: cpu0..cpu3 are the Cortex-A510s.
+
+The splash framebuffer is tagged `no-map`, so it stays with us for the console exactly as on
+the other boards. The `hyp_region` at `0x80000000` and the `qheebsp_reserved_region` at
+`0xe0000000` mean a Qualcomm hypervisor is present: expect the same Gunyah/QHEE behaviours
+dada documents (part of RAM as Device memory, `GICR_TYPER.VLPIS` reading 0 -- hence the
+explicit `gic_redist_size`/`gic_redist_stride` above).
+
+## What carries over from dada unchanged
+
+- the whole `kernel/` patch set for xnu-12377.121.6 including the `HAS_STD_PAC` work
+- `xnuloader/` (PAC key generation, Apple device tree, watchdog, USB log)
+- the redwood_* generic driver layer (GICv3, PSCI SMP, UFSHC, GLINK/QRTR/SMP2P/QMI)
+- `userland/` and the iOS 26 arm64e image (nothing device-specific in it)
+- the DSU install and run/watchdog tooling
+
+## What is unicorn-specific
+
+| area | dada | unicorn | state |
+|---|---|---|---|
+| device profile | `dada.conf` / `.platform.c` | `unicorn.conf` / `.platform.c` | written from live-tree facts |
+| UEFI package | `dadaPkg` (upstream) | `unicornPkg` (from `ingresPkg`, same taro platform) | scaffolded, memory map unconfirmed |
+| boot header version | 4 | unknown | **measure at first boot** |
+| touch controller | Synaptics (`hakios_dada_touch.c`) | FocalTech FTS, SPI `0x990000`, IRQ GPIO21 / reset GPIO20 | not written |
+| volume keys | TLMM | TLMM GPIO6 | not written |
+| GPU | Adreno 830 | Adreno 730 (a7xx, GMU) | not written |
+| Wi-Fi | peach ath12k | WCN685x (ath11k/MHI/QMI) | `WIFI_ATH11K=1` |
+| audio DSP | AudioReach | ASoC-generation ADSP | not written |
+| CPU frequency | SCMI/CPUCP | EPSS | not written |
+
+The ios-unicorn port already worked through the Adreno 730 bring-up (its patches 0290-0307:
+zap/PAS/SCM/TZ), including the finding that the zap command needs the fast + SMC64 form
+(`0xC2000201`) instead of yielding (`0x42000201`). Those notes are the starting point for
+`hakios_unicorn_gpu.c`.
+
+## Build
+
+```sh
+# kernel, on Linux (WSL2 is fine):
+cd base
+xnu/apply.sh                 # xnu-12377.121.6 + the patch series
+xnu-deps/setup.sh            # theos cctools + iPhoneOS16.5 SDK + mig/unifdef/tcsh + libs
+./xnu-build.sh -j8 -k        # -> BUILD/obj/mach.development.bcm2837
+
+# loader and boot image:
+tools/unicorn-build.sh loader
+
+# the iOS 26 image and the DSU image: userland/build.sh, tools/unicorn-dsu.sh
+```
+
+## Milestones
+
+1. **PAC verdict** -- done, arm64e confirmed (above).
+2. **UEFI**: build `unicornPkg`, get Mu-Silicium to Stage 1 (framebuffer, menu, UFS) on the
+   phone, read its memory map, pin `FD_BASE` / `PAYLOAD_BASE` / boot header version.
+3. **Loader**: xnuloader's own screen and the USB log on the phone.
+4. **Kernel**: `-v` to PID 1 on one core, then all eight.
+5. **iOS**: DSU image installed and mounted, launchd, then the lock screen.
+6. **Interaction**: FTS touch, volume keys, GPU.
+7. **Peripherals**: audio, Wi-Fi, Bluetooth, battery.

@@ -1,0 +1,8 @@
+# This tree is built on Linux/WSL2 and on macOS: shell scripts, Makefiles and patches must keep
+# their line endings byte for byte (#!) and patch context both break with CRLF. Nothing here is a
+# Windows source file, so the default is LF.
+* text=auto eol=lf
+
+# Keep these binary: git must not touch them at all.
+*.png binary
+*.jpg binary

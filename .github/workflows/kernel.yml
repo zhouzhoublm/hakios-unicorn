@@ -1,0 +1,71 @@
+name: kernel
+
+# Builds the arm64e kernel on a GitHub runner. Manual only: it takes the better part of an hour and
+# needs the theos toolchain (~700 MB) plus the iPhoneOS 16.5 SDK, which are downloaded, not cached
+# in the repository.
+#
+# Produces an artifact with the kernel and the log; upload it to the repository's release/artifact
+# storage rather than committing the binary.
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: parallel make jobs
+        default: "4"
+      arch:
+        description: kernel architecture
+        type: choice
+        options: [arm64e, arm64]
+        default: arm64e
+
+jobs:
+  kernel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build flex bison \
+            libssl-dev libbsd-dev autoconf automake libtool \
+            python3 python3-pip perl ruby tcsh file zip unzip xz-utils \
+            clang lld llvm
+
+      - name: theos cctools and the iPhoneOS 16.5 SDK
+        run: |
+          set -e
+          THEOS=$HOME/theos
+          mkdir -p $THEOS/toolchain $THEOS/sdks
+          curl -L --fail --retry 5 -o /tmp/iOSToolchain.tar.xz \
+            https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz
+          tar -xJf /tmp/iOSToolchain.tar.xz -C $THEOS/toolchain
+          curl -L --fail --retry 5 -o /tmp/sdk.zip \
+            https://github.com/theos/sdks/archive/refs/heads/16.5.zip
+          unzip -q /tmp/sdk.zip -d /tmp/sdks
+          mv /tmp/sdks/sdks-16.5/iPhoneOS16.5.sdk $THEOS/sdks/
+          ls $THEOS/toolchain/linux/iphone/bin/ld $THEOS/sdks/iPhoneOS16.5.sdk/usr/include >/dev/null
+
+      - name: the kernel sources
+        run: |
+          cd base
+          ./xnu/apply.sh
+
+      - name: build dependencies
+        run: |
+          cd base
+          JOBS=${{ inputs.jobs }} ./xnu-deps/setup.sh
+
+      - name: build
+        run: |
+          cd base
+          XNU_ARCH=${{ inputs.arch }} ./xnu-build.sh -j${{ inputs.jobs }} -k 2>&1 | tail -40
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ inputs.arch }}
+          path: |
+            base/xnu-src/*/BUILD/obj/mach.development.bcm2837
+            base/xnu-src/*/BUILD/obj/*/mach.*
+          if-no-files-found: warn
