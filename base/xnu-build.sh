@@ -27,9 +27,15 @@ fi
 # and Mach calls, on macOS against the system's own headers.
 if [ -n "$XNU_HOST_DARWIN" ]; then
 	HOSTCC="clang -I$XNUDEPS/hostinc-darwin -Wno-unused-command-line-argument"
+	# macOS has Apple's plutil; the config step converts the combined symbolsets plist to binary1
+	PLUTIL=/usr/bin/plutil
 else
 	HOSTCC="clang -include $XNUDEPS/hostinc/hostcompat.h -I$XNUDEPS/hostinc -Wno-unused-command-line-argument -Wno-error=implicit-function-declaration"
+	# On Linux our stand-in does nothing on purpose (xnu-deps/host/bin/plutil): the plists stay XML,
+	# and the build does not try to reach Apple's /usr/bin/plutil, which does not exist here
+	# (config/Makefile leaves the tool at that default, and the build stops with Error 127).
+	PLUTIL=$XNUDEPS/host/bin/plutil
 fi
 exec make REDWOOD_OBJECTS="$LX" SDKROOT=iphoneos ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=${MACHINE:-BCM2837} KERNEL_CONFIGS=DEVELOPMENT \
   ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=${XNU_ARCH:-arm64} BUILD_WERROR=0 BUILD_LTO=0 DO_CTFMERGE=0 BUILD_DSYM=0 \
-  HOST_CC="$HOSTCC" HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 CC=xnu-clang CXX=xnu-clang++ LOGCOLORS=n "$@"
+  HOST_CC="$HOSTCC" HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 CC=xnu-clang CXX=xnu-clang++ LOGCOLORS=n PLUTIL="$PLUTIL" "$@"

@@ -27,6 +27,12 @@ META = {
     'IOInterruptDispatchSource': ('IODispatchSource', False),
     'IOServiceNotificationDispatchSource': ('IODispatchSource', False),
     'IOServiceStateNotificationDispatchSource': ('IODispatchSource', False),
+    # xnu-12377: IOUserServer.cpp is not part of the Linux build (its DriverKit interface needs
+    # Apple's iig; see kernel/apply.sh), but IOUserClient and the exit path still want these
+    # classes' metaclasses.
+    'IOUserServer': ('IOUserClient2022', False),
+    'IOUserUserClient': ('IOUserClient', False),
+    'IOUserServerCheckInToken': ('OSObject', False),
 }
 
 meta_needed, funcs = [], []
