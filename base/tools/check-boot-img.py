@@ -42,7 +42,9 @@ try:
     # The kernel blob is gzip followed by the device tree (mkxnuimg.py writes
     # gzip.compress(...) + dtb), so only the first gzip member is decompressed here: gzip.decompress
     # would try to read the tree as another member and refuse.
-    blob = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(k)
+    _z = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    blob = _z.decompress(k)
+    _consumed = len(k) - len(_z.unused_data)
 except Exception as e:                     # noqa: BLE001 - report, do not raise
     print(f'kernel blob  : not gzip ({e})')
     sys.exit(1)
@@ -52,11 +54,35 @@ print(f'kernel blob : gunzip ok, {len(blob)} bytes')
 print(f'  shim      : {blob[:16].hex()}')
 fd_base = struct.unpack('<I', blob[112:116])[0] if len(blob) > 120 else 0
 print(f'  first 4 bytes after the shim: {blob[112:120].hex()}')
-xnup = blob.rfind(b'XNUP')
+#
+# "XNUP" also appears inside the FD: XnuLoader.c carries the magic as a constant, and a plain
+# search finds that copy first. So take an occurrence only when the size it declares ends exactly
+# at the end of the blob -- that is the real container, and it is the one whose copy the shim does.
+#
+xnup = -1
+size = 0
+at = blob.find(b'XNUP')
+while at >= 0:
+    if at + 8 <= len(blob):
+        declared, = struct.unpack('<I', blob[at + 4:at + 8])
+        if at + 8 + declared <= len(blob) and (at + 8 + declared == len(blob) or declared > 4096):
+            xnup, size = at, declared
+            if at + 8 + declared == len(blob):
+                break
+    at = blob.find(b'XNUP', at + 1)
+
 print(f'  XNUP at   : {xnup} (payload {"present" if xnup >= 0 else "MISSING"})')
 if xnup >= 0:
-    size, = struct.unpack('<I', blob[xnup + 4:xnup + 8])
-    print(f'  XNUP size : {size} bytes, ends at {xnup + 8 + size} (blob is {len(blob)})')
-dtb = d[off + ksize + max(page, 1):off + ksize + max(page, 1) + 8]
-print(f'dtb section : {dtb.hex()}')
+    end = xnup + 8 + size
+    print(f'  XNUP size : {size} bytes -> body ends at {end} (blob is {len(blob)})')
+# The device tree is appended to the gzip stream inside the kernel field (the "append_dtb"
+# convention), not placed on a page boundary after it.
+dtb_at = off + _consumed
+dtb = d[dtb_at:dtb_at + 8]
+print(f'dtb section : {dtb.hex()} at {dtb_at}')
+if dtb[:4] == b'\xd0\x0d\xfe\xed':
+    total = struct.unpack('>I', d[dtb_at + 4:dtb_at + 8])[0]
+    print(f'  device tree: {total} bytes (FDT magic ok)')
+else:
+    print('  device tree: absent or not an FDT')
 print('OK' if xnup >= 0 else 'PROBLEM: no XNUP payload in the image')

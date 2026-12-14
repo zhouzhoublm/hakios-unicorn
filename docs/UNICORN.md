@@ -246,3 +246,10 @@ point on this board.
 This is a QEMU-only question for now: the phone's user space is the iOS `launchd` from the DSU image,
 which reaches this path with a real root and a real pmap. The UEFI port -- the next milestone that
 matters -- does not depend on it.
+# What this phone is (read with docs/IOS16_LINE.md)
+
+The port this document was written for is the iOS 26 / arm64e line, which is kept in the
+`ios26-archive` branch. Everything below is measurements of *this phone*, and they hold whichever
+line runs on it: the PAC verdict is what makes arm64e possible, and the board facts (GIC, UFS,
+splash, memory windows, panel) are what any line needs. The boot chain that is actually being
+worked on now is the iOS 16 one; see [IOS16_LINE.md](IOS16_LINE.md).
