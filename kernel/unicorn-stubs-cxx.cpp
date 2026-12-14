@@ -13,9 +13,46 @@
 
 #include <IOKit/IOUserServer.h>
 #include <IOKit/IOWorkLoop.h>
+#include "IOKitKernelInternal.h"      /* this file is installed into iokit/Kernel/ (board-unicorn.sh) */
 
 IOWorkLoop *
 IOUserServer::getWorkLoop() const
 {
 	return nullptr;
+}
+
+/*
+ * IOSystemStateNotification::initialize()
+ *
+ * Its real implementation is in IOUserServer.cpp, which this build does not compile (its DriverKit
+ * interface needs Apple's iig). IOService::setPlatform() calls it, stores the result and then
+ * dereferences it, so the iig stand-in -- which returns kIOReturnUnsupported from every method and
+ * every function alike -- turned into a data abort at first boot: x0 held 0xe00002c7 (that error
+ * code) at an ldr x16, [x0].
+ *
+ * What is needed, then, is a real object: the class, its metaclass (gen-iig-stubs.py defines it),
+ * and init(). The state-change bookkeeping the real one sets up (a lock and a dictionary of
+ * notification items) is left out: the methods that would use it are stubs that answer
+ * kIOReturnUnsupported, and nothing dereferences that bookkeeping outside IOUserServer.cpp.
+ *
+ * The mangled name is listed in base/xnu-deps/iig-impl/own-symbols.txt so the stand-in leaves it to
+ * this file.
+ */
+/* The metaclass: nothing else references it, so the stand-in does not generate one, and
+ * OSTypeAlloc() below needs it. */
+OSDefineMetaClassAndStructors(IOSystemStateNotification, IOService);
+
+IOService *
+IOSystemStateNotification::initialize(void)
+{
+	IOSystemStateNotification *me = OSTypeAlloc(IOSystemStateNotification);
+
+	if (me == nullptr) {
+		return nullptr;
+	}
+	if (!me->init()) {
+		me->release();
+		return nullptr;
+	}
+	return me;
 }

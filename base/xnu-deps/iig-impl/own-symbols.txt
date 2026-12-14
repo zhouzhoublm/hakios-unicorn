@@ -1,0 +1,9 @@
+# Symbols this port implements itself; gen-iig-stubs.py leaves them out of the stand-in.
+# One mangled name per line, as nm prints them (Mach-O keeps the object-file underscore, so a
+# member function is "__ZN...", a const one "__ZNK...").
+
+# kernel/unicorn-stubs-cxx.cpp (installed as iokit/Kernel/hakios_unicorn_stubs_cxx.cpp):
+#   the one virtual IOUserServer's metaclass vtable needs
+__ZNK12IOUserServer11getWorkLoopEv
+#   and the class method IOService::setPlatform() calls and then dereferences
+__ZN25IOSystemStateNotification10initializeEv

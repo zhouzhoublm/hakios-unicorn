@@ -33,11 +33,28 @@ META = {
     'IOUserServer': ('IOUserClient2022', False),
     'IOUserUserClient': ('IOUserClient', False),
     'IOUserServerCheckInToken': ('OSObject', False),
+    # IOService::setPlatform() calls initialize(), stores the result and dereferences it, so this
+    # one cannot be a stub that returns an error code: it has to hand back a real object.
+    'IOSystemStateNotification': ('IOService', False),
 }
+
+#
+# Symbols the port implements itself (iig-impl/own-symbols.txt, one mangled name per line). They are
+# left out of the generated stubs, or the two definitions would collide.
+# Without that file, nothing is skipped.
+#
+own = set()
+own_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'iig-impl', 'own-symbols.txt')
+if os.path.exists(own_path):
+    own = {l.strip() for l in open(own_path) if l.strip() and not l.startswith('#')}
 
 meta_needed, funcs = [], []
 for sym in undefined:
-    m = re.match(r'__ZN(\d+)', sym)
+    if sym in own:
+        continue                      # this port defines it (iig-impl/own-symbols.txt)
+    # "__ZNK" is a const member function: without the optional K here, every const method was
+    # silently skipped and stayed undefined at link time (serializeProperties() cost a round).
+    m = re.match(r'__ZNK?(\d+)', sym)
     if not m:
         continue
     n = int(m.group(1)); cls = sym[len(m.group(0)):len(m.group(0)) + n]
@@ -78,7 +95,7 @@ if len(sys.argv) > 3:
             defined.add(parts[2])
 
 def impl_name(sym):
-    m = re.match(r'__ZN(\d+)', sym)
+    m = re.match(r'__ZNK?(\d+)', sym)
     if not m or not sym.endswith(SUPER):
         return None
     pos = len(m.group(0)) + int(m.group(1))

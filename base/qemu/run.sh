@@ -29,10 +29,13 @@ L=../xnuloader/loader.efi; [ -f $L ] || L=../prebuilt/loader.efi
 mkdir -p esp/EFI/BOOT && { cmp -s $L esp/EFI/BOOT/BOOTAA64.EFI || cp $L esp/EFI/BOOT/BOOTAA64.EFI; }
 # macOS has no timeout(1): perl's alarm ends QEMU the same way
 command -v timeout >/dev/null || timeout() { local t=$1; shift; perl -e 'alarm shift; exec @ARGV' "$t" "$@"; }
+# PAYLOAD_ADDR: where the XNUP payload is placed. It has to match the PAYLOAD_BASE the loader was
+# compiled with (a loader built for a phone looks there, not at the qemu-virt default); run-unicorn.sh
+# passes the device profile's value.
 timeout "$T" qemu-system-aarch64 -M virt,gic-version=3 -cpu ${QEMU_CPU:-cortex-a76} -smp ${QEMU_SMP:-1} -m ${QEMU_MEM:-6G} \
   -accel tcg,tb-size=${QEMU_TB_MB:-384} \
   -drive if=pflash,format=raw,readonly=on,file="$EFI" \
   -drive if=pflash,format=raw,file=vars.fd \
   -drive file=fat:rw:esp,format=raw,if=virtio \
-  -device loader,file=payload.bin,addr=0xF0000000,force-raw=on \
+  -device loader,file=payload.bin,addr=${PAYLOAD_ADDR:-0xF0000000},force-raw=on \
   -display none -serial stdio -monitor none -no-reboot "$@" 2>&1

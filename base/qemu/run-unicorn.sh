@@ -49,13 +49,22 @@ CMDLINE=${CMDLINE:--v loader_return_after=$SECS}
 mkdir -p "$HERE/esp/EFI/BOOT"
 cp "$LOADER" "$HERE/esp/EFI/BOOT/BOOTAA64.EFI"
 
+#
+# Where the payload has to land: the address the loader was compiled to look at. That value is the
+# device profile's PAYLOAD_BASE (base/common/devices/unicorn.conf), which base/tools/unicorn-build.sh
+# passes to the compiler as -DPAYLOAD_BASE -- a loader built for the phone does not look at the
+# qemu-virt board's address, and placing the payload there is what a first attempt gets wrong.
+#
+PAYLOAD_ADDR=${PAYLOAD_ADDR:-$(sed -n 's/^PAYLOAD_BASE=\(0[xX][0-9a-fA-F]*\).*/\1/p' \
+	"$BASE/common/devices/unicorn.conf" | head -1)}
+PAYLOAD_ADDR=${PAYLOAD_ADDR:-0xF0000000}
+echo "== payload lands at $PAYLOAD_ADDR (the loader's PAYLOAD_BASE)"
+
 echo "== payload"
 "$BASE/xnuloader/mkpayload.py" -o "$HERE/payload.bin" "kernel=$K" --cmdline "$CMDLINE"
 ls -la "$HERE/payload.bin"
 
 echo "== qemu ($SECS s, cpu ${QEMU_CPU:-max})"
 cd "$HERE"
-# payload.bin has to be at PAYLOAD_BASE; run.sh's default (0xF0000000) is the qemu-virt board's
-# value, and qemu-virt.conf is where the loader's platform_qemu_virt comes from.
-QEMU_CPU=${QEMU_CPU:-max} QEMU_SMP=${QEMU_SMP:-1} QEMU_MEM=${QEMU_MEM:-6G} \
+PAYLOAD_ADDR=$PAYLOAD_ADDR QEMU_CPU=${QEMU_CPU:-max} QEMU_SMP=${QEMU_SMP:-1} QEMU_MEM=${QEMU_MEM:-6G} \
 	exec ./run.sh "$SECS" "$@" 2>&1 | tee "$HERE/last-boot.log"

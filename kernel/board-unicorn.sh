@@ -33,12 +33,17 @@ if ! grep -q 'hakios_unicorn_stubs.c' "$f"; then
 	printf 'bsd/dev/hakios_unicorn_stubs.c\tstandard\n' >> "$f"
 fi
 
-# The C++ companion: one virtual of IOUserServer that its metaclass's vtable needs.
-cp "$HERE/unicorn-stubs-cxx.cpp" "$D/bsd/dev/hakios_unicorn_stubs_cxx.cpp"
-if ! grep -q 'hakios_unicorn_stubs_cxx.cpp' "$f"; then
-	printf 'bsd/dev/hakios_unicorn_stubs_cxx.cpp\tstandard\n' >> "$f"
+#
+# The C++ companion lives in the iokit component, not in bsd: it implements IOKit-internal classes
+# (IOSystemStateNotification) and needs iokit/Kernel/IOKitKernelInternal.h, which only that
+# component's include path has.
+#
+f2=$D/iokit/conf/files
+cp "$HERE/unicorn-stubs-cxx.cpp" "$D/iokit/Kernel/hakios_unicorn_stubs_cxx.cpp"
+if ! grep -q 'hakios_unicorn_stubs_cxx.cpp' "$f2"; then
+	printf 'iokit/Kernel/hakios_unicorn_stubs_cxx.cpp\tstandard\n' >> "$f2"
 fi
-echo "board-unicorn.sh: installed the two stub translation units"
+echo "board-unicorn.sh: installed the two stub translation units (C in bsd/dev, C++ in iokit/Kernel)"
 
 #
 # The touch firmware. The HakiOS touch driver includes this header, so it has to exist for the build
