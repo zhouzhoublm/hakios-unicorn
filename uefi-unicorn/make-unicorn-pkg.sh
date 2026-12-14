@@ -16,6 +16,23 @@ OUT=$DST/Platforms/Xiaomi/unicornPkg
 
 cp -a "$SRC" "$OUT"
 
+#
+# The ACPI tables live in the Silicium-ACPI submodule, one directory per board
+# (Silicium-ACPI/Platforms/<vendor>/<device>), and unicorn.dsc will name unicorn's. Without it the
+# build stops on a missing inf. The tables describe the board, so for the first build this is a copy
+# of ingress's -- the same platform family -- to be regenerated from this phone's own tree once the
+# port boots far enough to need them.
+#
+ACPI_SRC=$DST/Silicium-ACPI/Platforms/Xiaomi/ingres
+ACPI_OUT=$DST/Silicium-ACPI/Platforms/Xiaomi/unicorn
+if [ -d "$ACPI_SRC" ] && [ ! -d "$ACPI_OUT" ]; then
+	cp -a "$ACPI_SRC" "$ACPI_OUT"
+	find "$ACPI_OUT" -type f | while read -r f; do
+		sed -i -e 's/ingresPkg/unicornPkg/g' -e 's/\bingres\b/unicorn/g' "$f"
+	done
+	echo "make-unicorn-pkg.sh: Silicium-ACPI/Platforms/Xiaomi/unicorn copied from ingres"
+fi
+
 # 1. Rename the package everywhere: filenames, then contents.
 #    ingress -> unicorn (the SoC-level include is WaipioPkg and stays: SM8450 family).
 cd "$OUT"
