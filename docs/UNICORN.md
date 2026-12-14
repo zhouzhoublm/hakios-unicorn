@@ -108,6 +108,31 @@ explicit `gic_redist_size`/`gic_redist_stride` above).
 
 ## What carries over from dada unchanged
 
+### The two earlier attempts on this phone, and what they settled
+
+Both predate this port and are worth reading before repeating them.
+
+**The UEFI route (`12spro-ios`).** ABL → BootShim → Mu-Silicium → xnuloader → XNU, with the root
+pushed from a PC (`fastboot boot`, `oem ramdisk`, `stage system.apfs`, `oem run`). It reached the
+iOS 16.5 desktop that way, but was abandoned on the firmware side of the kernel: the kernel wedged
+early in `arm_vm_init`, and the last known regression was a change to memory initialisation (the
+`maxmem` limit removed) that hung the framebuffer mapping. The image archives in that package now
+stop at a lit-but-black panel and return to Android, which is what a kernel that dies before it can
+print looks like; the BootShim and the UEFI are not what fails there.
+
+**The shim route (`zhouzhoublm/ios-unicorn`).** No UEFI: the shim reads the live device tree, unpacks
+the payload, builds the Apple device tree and jumps, with `fastboot boot shim-boot.img`. This is the
+line that got furthest -- SpringBoard alive, lock screen passable, CoreAnimation submitting frames,
+the panel showing the Apple logo and a progress bar -- and it stopped one step short: `launchd` never
+completed its boot, so iOS's boot UI stayed on top. It runs a plain arm64 kernel, so it cannot host
+the iOS 26 arm64e user space as it stands.
+
+What that leaves for this port: the UEFI chain is not the problem (its own history shows it handing
+over to a kernel), and the kernel is no longer the unknown (this repository builds an arm64e one that
+gets through `bsd_init` in QEMU). The step nobody has done here is an **arm64e kernel on this
+phone**, and it needs the PAC work from the dada port's loader -- either inside the UEFI loader, or
+ported into the shim that is already proven to jump.
+
 ### Hardware the unicorn drivers will target
 
 Measured from the live device tree (`base/xnu-deps/../tools/dtb-dump.py` from the ios-unicorn tree,
