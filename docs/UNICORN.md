@@ -181,3 +181,43 @@ tools/unicorn-build.sh loader
 5. **iOS**: DSU image installed and mounted, launchd, then the lock screen.
 6. **Interaction**: FTS touch, volume keys, GPU.
 7. **Peripherals**: audio, Wi-Fi, Bluetooth, battery.
+
+## Where the QEMU boot stops, and why
+
+The kernel boots through the whole of `bsd_init` in QEMU and then does not get to run init:
+
+```
+bsd_init: vfs_mountroot -> VFS_ROOT -> devfs_kernel_mount -> siginit
+bsd_init: bsd_utaskbootstrap -> mountroot_post_hook -> done
+VM Swap Subsystem is ON
+bsd_init: bsd_do_post - done
+load_init_program: attempting to load /usr/appleinternal/sbin/launchd.development
+```
+
+`load_init_program()` allocates one page in `current_map()`, `copyout()`s the program path and the
+argv block into it, and calls `execve()`. The copy takes a data abort storing to `0x4000`:
+
+```
+== PANIC: Kernel data abort. at pc <__bcopyout+0xc0>
+   x0: <the path in kernel memory>   x1: 0x4000   x2: 0x1c
+```
+
+The page the allocation returned is not resident, and `copyout()` -- which only clears PAN around a
+plain store loop -- does not fault one in.
+
+Two variants were tried; both are wrong, and recording them saves the next attempt:
+
+- **allocating in `kernel_map`**: the strings then live at kernel addresses, `execve()`'s copyin of
+  the argument block answers `EFAULT`, and the boot ends with
+  `Process 1 exec of /sbin/launchd failed, errno 14`.
+- **`mach_vm_allocate()` instead of `mach_vm_allocate_kernel()`**: the same data abort, so the
+  difference is not which call creates the entry but the page not being resident when the copy
+  arrives.
+
+The tree is back to xnu-12377's own code. The next thing to look at is how the address space is
+switched for the first process, i.e. whether `current_map()`'s pmap is really the active one at that
+point on this board.
+
+This is a QEMU-only question for now: the phone's user space is the iOS `launchd` from the DSU image,
+which reaches this path with a real root and a real pmap. The UEFI port -- the next milestone that
+matters -- does not depend on it.
